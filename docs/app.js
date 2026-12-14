@@ -616,6 +616,63 @@ function renderJamDist(){
   });
 }
 
+// Duplikat renderJamDist(), bedanya cuma grouping bulannya pakai periode cut
+// off 16-15 (cutoffMonthKey) bukan kalender biasa. Kategori, aturan
+// pembulatan (Math.round), dan anti-collision label persis sama.
+function renderJamDistCutoff(){
+  const rows = trendRecords();
+  const byMonth = {}; // 'YYYY-MM' (periode cut off) -> { employeeId: totalJamPeriodeItu }
+  rows.forEach(r=>{
+    const mk = cutoffMonthKey(r.dt);
+    if(!byMonth[mk]) byMonth[mk] = {};
+    byMonth[mk][r.id] = (byMonth[mk][r.id] || 0) + r.h;
+  });
+  const keys = Object.keys(byMonth).sort();
+  const labels = keys.map(k=> MONTH_SHORT[parseInt(k.slice(5,7))-1]);
+
+  const cats = [
+    {label:'1-10j',  test:rh=> rh<=10,           color:'#3563e9'},
+    {label:'11-20j', test:rh=> rh>=11 && rh<=20, color:'#0f9d8c'},
+    {label:'21-40j', test:rh=> rh>=21 && rh<=40, color:'#e08b2e'},
+    {label:'41-72j', test:rh=> rh>=41 && rh<=72, color:'#7b4fd6'},
+    {label:'>72j',   test:rh=> rh>72,            color:'#8c2f2f'}
+  ];
+
+  const pct = cats.map(()=> []);
+  keys.forEach(mk=>{
+    const totalsPerDriver = Object.values(byMonth[mk]).map(Math.round);
+    const totalDrivers = totalsPerDriver.length;
+    cats.forEach((c,i)=>{
+      const cnt = totalsPerDriver.filter(c.test).length;
+      pct[i].push(totalDrivers ? +(cnt/totalDrivers*100).toFixed(1) : 0);
+    });
+  });
+
+  const placement = computeLabelPlacement(cats, pct, keys);
+
+  upsertChart('chartJamDistCutoff', {
+    type:'line',
+    data:{ labels, datasets: cats.map((c,i)=>({
+      label:c.label, data:pct[i],
+      borderColor:c.color, backgroundColor:c.color,
+      borderWidth:2, tension:.35, pointRadius:4, pointBackgroundColor:c.color,
+      datalabels:{
+        display:true,
+        align: ctx=> placement[i][ctx.dataIndex].align,
+        anchor: ctx=> placement[i][ctx.dataIndex].align,
+        offset: ctx=> placement[i][ctx.dataIndex].offset,
+        formatter:v=> v.toFixed(1)+'%',
+        font:{size:9.5, weight:'700'}, color:c.color,
+        backgroundColor:'rgba(255,255,255,.92)', borderRadius:4, padding:{top:1,bottom:1,left:4,right:4}
+      }
+    })) },
+    options:{ responsive:true, maintainAspectRatio:false, layout:{padding:{top:26, bottom:4}},
+      scales:{ y:{ ticks:{callback:v=>v+'%'}, grid:{color:'#eef0f6'}, title:{display:true,text:'% Driver Aktif',font:{size:10.5}} } },
+      plugins:{ legend:{position:'bottom', labels:{boxWidth:10,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=> c.dataset.label + ': ' + c.parsed.y + '%'}} } }
+  });
+}
+
 // Distribusi Jam KERJA (bukan OT) per Driver — termasuk Asst Driver juga.
 // Basis: rata-rata durasi kerja per hari (Actual Out - Actual In) per
 // karyawan per bulan, dibulatkan (Math.round) ke jam bulat, lalu di-bucket.
@@ -658,6 +715,69 @@ function renderJamKerjaDist(){
   const placement = computeLabelPlacement(cats, pct, keys);
 
   upsertChart('chartJamKerjaDist', {
+    type:'line',
+    data:{ labels, datasets: cats.map((c,i)=>({
+      label:c.label, data:pct[i],
+      borderColor:c.color, backgroundColor:c.color,
+      borderWidth:2, tension:.35, pointRadius:4, pointBackgroundColor:c.color,
+      datalabels:{
+        display:true,
+        align: ctx=> placement[i][ctx.dataIndex].align,
+        anchor: ctx=> placement[i][ctx.dataIndex].align,
+        offset: ctx=> placement[i][ctx.dataIndex].offset,
+        formatter:v=> v.toFixed(1)+'%',
+        font:{size:9.5, weight:'700'}, color:c.color,
+        backgroundColor:'rgba(255,255,255,.92)', borderRadius:4, padding:{top:1,bottom:1,left:4,right:4}
+      }
+    })) },
+    options:{ responsive:true, maintainAspectRatio:false, layout:{padding:{top:26, bottom:4}},
+      scales:{ y:{ ticks:{callback:v=>v+'%'}, grid:{color:'#eef0f6'}, title:{display:true,text:'% Driver Aktif',font:{size:10.5}} } },
+      plugins:{ legend:{position:'bottom', labels:{boxWidth:10,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=> c.dataset.label + ': ' + c.parsed.y + '%'}} } }
+  });
+}
+
+// Duplikat renderJamKerjaDist(), bedanya cuma grouping bulannya pakai periode
+// cut off 16-15 (cutoffMonthKey) bukan kalender biasa. Logic durasi kerja
+// (Actual Out - Actual In, lewat tengah malam, skip yang ai/ao null) dan
+// kategori persis sama.
+function renderJamKerjaDistCutoff(){
+  const rows = trendRecords();
+  const byMonth = {}; // 'YYYY-MM' (periode cut off) -> { employeeId: {durSum(menit), durCnt(hari)} }
+  rows.forEach(r=>{
+    if(r.ai == null || r.ao == null) return;
+    let dur = r.ao - r.ai; if(dur < 0) dur += 1440; // lewat tengah malam
+    const mk = cutoffMonthKey(r.dt);
+    if(!byMonth[mk]) byMonth[mk] = {};
+    if(!byMonth[mk][r.id]) byMonth[mk][r.id] = { durSum:0, durCnt:0 };
+    byMonth[mk][r.id].durSum += dur;
+    byMonth[mk][r.id].durCnt += 1;
+  });
+  const keys = Object.keys(byMonth).sort();
+  const labels = keys.map(k=> MONTH_SHORT[parseInt(k.slice(5,7))-1]);
+
+  const cats = [
+    {label:'1-8j',   test:rh=> rh<=8,            color:'#3563e9'},
+    {label:'9-10j',  test:rh=> rh===9 || rh===10, color:'#0f9d8c'},
+    {label:'11-12j', test:rh=> rh===11 || rh===12,color:'#e08b2e'},
+    {label:'>12j',   test:rh=> rh>12,             color:'#8c2f2f'}
+  ];
+
+  const pct = cats.map(()=> []);
+  keys.forEach(mk=>{
+    const roundedPerDriver = Object.values(byMonth[mk])
+      .filter(o=> o.durCnt>0)
+      .map(o=> Math.round((o.durSum/o.durCnt)/60));
+    const totalDrivers = roundedPerDriver.length;
+    cats.forEach((c,i)=>{
+      const cnt = roundedPerDriver.filter(c.test).length;
+      pct[i].push(totalDrivers ? +(cnt/totalDrivers*100).toFixed(1) : 0);
+    });
+  });
+
+  const placement = computeLabelPlacement(cats, pct, keys);
+
+  upsertChart('chartJamKerjaDistCutoff', {
     type:'line',
     data:{ labels, datasets: cats.map((c,i)=>({
       label:c.label, data:pct[i],
@@ -1048,7 +1168,7 @@ function safeRun(fn){
 
 function renderAll(){
   if(state.view==='overview'){
-    [renderKPI, renderMap, renderTrend, renderTrendCutoff, renderTopSite, renderJamDist, renderJamKerjaDist].forEach(safeRun);
+    [renderKPI, renderMap, renderTrend, renderTrendCutoff, renderTopSite, renderJamDist, renderJamDistCutoff, renderJamKerjaDist, renderJamKerjaDistCutoff].forEach(safeRun);
   } else if(state.view==='mpp'){
     [renderMppStats, renderJobTitleChart, renderTopSoken, renderMppTable, renderWorkHourTable].forEach(safeRun);
   } else if(state.view==='insight'){
