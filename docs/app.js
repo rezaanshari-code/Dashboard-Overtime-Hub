@@ -441,6 +441,65 @@ function renderKPI(){
   document.getElementById('kpiAvgSub').textContent = 'rata-rata per karyawan';
 }
 
+// Mapping tanggal -> "bulan periode cut off 16-15" (dipakai "Tren OT Bulanan
+// by Periode Cut Off"). Aturan: tanggal 1-15 masuk ke periode bulan itu
+// sendiri (berakhir tgl 15), tanggal 16-akhir bulan masuk ke periode bulan
+// BERIKUTNYA (karena periode 16-15 "ditutup"/di-label pakai bulan akhirnya).
+// Contoh: 20 Sep -> key '2026-10' (periode 16 Sep s.d. 15 Okt)
+//         10 Sep -> key '2026-09' (periode 16 Agu s.d. 15 Sep)
+// Desember nyebrang tahun ditangani otomatis lewat objek Date.
+function cutoffMonthKey(dateStr){
+  const d = new Date(dateStr+'T00:00:00');
+  let y = d.getFullYear(), m = d.getMonth(); // m: 0-based
+  if(d.getDate() >= 16){
+    m += 1;
+    if(m > 11){ m = 0; y += 1; }
+  }
+  return `${y}-${String(m+1).padStart(2,'0')}`;
+}
+
+// Duplikat renderTrend(), bedanya cuma cara grouping bulan: pakai periode cut
+// off 16-15 (cutoffMonthKey) bukan kalender biasa (tgl 1 s.d. akhir bulan).
+// Sama seperti renderTrend(): selalu seluruh periode data (trendRecords),
+// tidak mengikuti filter tanggal, tapi tetap ikut filter hub/site sidebar.
+// Periode cut off di ujung awal/akhir data yang datanya belum lengkap (misal
+// data baru mulai pertengahan bulan) tetap ditampilkan apa adanya (partial),
+// tidak di-skip.
+function renderTrendCutoff(){
+  const rows = trendRecords();
+  const byMonth = {};
+  rows.forEach(r=>{
+    const mk = cutoffMonthKey(r.dt);
+    if(!byMonth[mk]) byMonth[mk] = {idr:0,h:0};
+    byMonth[mk].idr += r.idr; byMonth[mk].h += r.h;
+  });
+  const keys = Object.keys(byMonth).sort();
+  const labels = keys.map(k=> MONTH_SHORT[parseInt(k.slice(5,7))-1] + ' ' + k.slice(0,4));
+  upsertChart('chartTrendCutoff', {
+    type:'bar',
+    data:{ labels, datasets:[
+      {type:'bar', label:'Total Hour Paid', data:keys.map(k=>byMonth[k].h), backgroundColor:'#e08b2ecc', borderRadius:6, yAxisID:'y1', order:2,
+        datalabels:{
+          display:true, anchor:'center', align:'center',
+          formatter: v => Math.round(v).toLocaleString('id-ID'),
+          font:{size:10.5, weight:'700'}, color:'#ffffff'
+        }},
+      {type:'line', label:'Total OT (IDR)', data:keys.map(k=>byMonth[k].idr), borderColor:'#3563e9', backgroundColor:'#3563e9', tension:.35, yAxisID:'y', pointRadius:3, pointBackgroundColor:'#3563e9', order:1,
+        datalabels:{
+          display:true, align:'top', anchor:'end', offset:6,
+          formatter: v => fmtJt(v),
+          font:{size:10.5, weight:'700'}, color:'#1e3a8a',
+          backgroundColor:'rgba(255,255,255,.9)', borderRadius:4, padding:{top:2,bottom:2,left:5,right:5}
+        }}
+    ]},
+    options:{ responsive:true, maintainAspectRatio:false, layout:{padding:{top:14}},
+      scales:{ y:{position:'left', ticks:{callback:v=>(v/1e6).toFixed(0)+'Jt'}, grid:{color:'#eef0f6'}, title:{display:true,text:'OT (IDR)',font:{size:10.5}}},
+               y1:{position:'right', grid:{display:false}, title:{display:true,text:'Jam',font:{size:10.5}}} },
+      plugins:{legend:{position:'bottom', labels:{boxWidth:10,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=> c.dataset.label + ': ' + (c.dataset.label==='Total Hour Paid' ? H1(c.parsed.y)+' jam' : IDR(c.parsed.y)) }} } }
+  });
+}
+
 function renderTrend(){
   const rows = trendRecords();
   const byMonth = {};
@@ -989,7 +1048,7 @@ function safeRun(fn){
 
 function renderAll(){
   if(state.view==='overview'){
-    [renderKPI, renderMap, renderTrend, renderTopSite, renderJamDist, renderJamKerjaDist].forEach(safeRun);
+    [renderKPI, renderMap, renderTrend, renderTrendCutoff, renderTopSite, renderJamDist, renderJamKerjaDist].forEach(safeRun);
   } else if(state.view==='mpp'){
     [renderMppStats, renderJobTitleChart, renderTopSoken, renderMppTable, renderWorkHourTable].forEach(safeRun);
   } else if(state.view==='insight'){
